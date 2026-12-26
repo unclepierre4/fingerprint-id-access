@@ -1,5 +1,23 @@
-# Welcome to GitHub Desktop!
+# Fingerprint and Student ID Access System
 
-This is your README. READMEs are where you can communicate what your project is and how to use it.
+A prototype that verifies a person using a fingerprint scanner and a student ID card reader.
 
-Write your name on line 6, save it, and then head back to GitHub Desktop.
+## Components
+- Fingerprint sensor: [model, e.g. R307]
+- ID card reader: [e.g. RFID RC522]
+- Microcontroller: [e.g. Arduino / ESP32]
+
+## How it works
+1. The user taps their ID card.
+2. The system asks for a fingerprint.
+3. Access is granted only if both match the same registered user.
+
+## Setup
+[wiring notes and libraries needed]
+
+## Privacy note
+This repo contains no real student or biometric data. Test data is fake.
+
+## Status and next steps
+- [ ] [what works now]
+- [ ] [what you plan to add]
