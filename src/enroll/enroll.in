@@ -1,0 +1,141 @@
+// Enrolment sketch: links a card UID to a fingerprint ID.
+// Use with Serial Monitor at 9600 baud, line ending "Newline".
+#include <SPI.h>
+#include <MFRC522.h>
+#include <EEPROM.h>
+#include <SoftwareSerial.h>
+#include <Adafruit_Fingerprint.h>
+
+#define SS_PIN 10
+#define RST_PIN 9
+
+const uint8_t MAX_USERS = 50;
+const uint8_t UID_LEN = 4;  // 4-byte MIFARE Classic UIDs
+
+MFRC522 rfid(SS_PIN, RST_PIN);
+SoftwareSerial fpSerial(2, 3);  // Arduino RX = D2, TX = D3
+Adafruit_Fingerprint finger(&fpSerial);
+
+int slotAddr(uint8_t id) { return (id - 1) * UID_LEN; }
+
+bool slotEmpty(uint8_t id) {
+  for (uint8_t i = 0; i < UID_LEN; i++)
+    if (EEPROM.read(slotAddr(id) + i) != 0xFF) return false;
+  return true;
+}
+
+void writeSlot(uint8_t id, const byte *uid) {
+  for (uint8_t i = 0; i < UID_LEN; i++) EEPROM.update(slotAddr(id) + i, uid[i]);
+}
+
+void clearSlot(uint8_t id) {
+  for (uint8_t i = 0; i < UID_LEN; i++) EEPROM.update(slotAddr(id) + i, 0xFF);
+}
+
+uint8_t findByUid(const byte *uid) {
+  for (uint8_t id = 1; id <= MAX_USERS; id++) {
+    bool same = true;
+    for (uint8_t i = 0; i < UID_LEN; i++)
+      if (EEPROM.read(slotAddr(id) + i) != uid[i]) { same = false; break; }
+    if (same) return id;
+  }
+  return 0;
+}
+
+long readNumber(const __FlashStringHelper *prompt) {
+  Serial.println(prompt);
+  while (!Serial.available()) {}
+  long n = Serial.parseInt();
+  delay(50);
+  while (Serial.available()) Serial.read();
+  return n;
+}
+
+bool readCard(byte *uid, unsigned long timeoutMs) {
+  unsigned long start = millis();
+  while (millis() - start < timeoutMs) {
+    if (rfid.PICC_IsNewCardPresent() && rfid.PICC_ReadCardSerial()) {
+      bool ok = (rfid.uid.size == UID_LEN);
+      if (ok) memcpy(uid, rfid.uid.uidByte, UID_LEN);
+      rfid.PICC_HaltA();
+      rfid.PCD_StopCrypto1();
+      return ok;
+    }
+  }
+  return false;
+}
+
+bool captureFinger(uint8_t slot) {
+  unsigned long start = millis();
+  while (millis() - start < 15000UL) {
+    if (finger.getImage() == FINGERPRINT_OK) {
+      if (finger.image2Tz(slot) == FINGERPRINT_OK) return true;
+      Serial.println(F("Poor image, try again."));
+    }
+  }
+  return false;
+}
+
+void enrollUser() {
+  long id = readNumber(F("Enter ID to enrol (1-50):"));
+  if (id < 1 || id > MAX_USERS) { Serial.println(F("Invalid ID.")); return; }
+  if (!slotEmpty(id)) { Serial.println(F("ID in use. Delete it first.")); return; }
+
+  byte uid[UID_LEN];
+  Serial.println(F("Tap the ID card..."));
+  if (!readCard(uid, 15000UL)) { Serial.println(F("No valid 4-byte card read.")); return; }
+  if (findByUid(uid)) { Serial.println(F("Card already enrolled.")); return; }
+
+  Serial.println(F("Place finger..."));
+  if (!captureFinger(1)) { Serial.println(F("Timed out.")); return; }
+  Serial.println(F("Remove finger."));
+  delay(1000);
+  while (finger.getImage() != FINGERPRINT_NOFINGER) {}
+  Serial.println(F("Place the same finger again..."));
+  if (!captureFinger(2)) { Serial.println(F("Timed out.")); return; }
+
+  if (finger.createModel() != FINGERPRINT_OK) {
+    Serial.println(F("Fingerprints did not match. Try again."));
+    return;
+  }
+  if (finger.storeModel(id) != FINGERPRINT_OK) {
+    Serial.println(F("Could not store fingerprint."));
+    return;
+  }
+  writeSlot(id, uid);
+  Serial.print(F("Enrolled ID "));
+  Serial.println(id);
+}
+
+void deleteUser() {
+  long id = readNumber(F("Enter ID to delete (1-50):"));
+  if (id < 1 || id > MAX_USERS) { Serial.println(F("Invalid ID.")); return; }
+  finger.deleteModel(id);
+  clearSlot(id);
+  Serial.println(F("Deleted."));
+}
+
+void listUsers() {
+  Serial.println(F("Enrolled IDs:"));
+  for (uint8_t id = 1; id <= MAX_USERS; id++)
+    if (!slotEmpty(id)) Serial.println(id);
+}
+
+void setup() {
+  Serial.begin(9600);
+  SPI.begin();
+  rfid.PCD_Init();
+  finger.begin(57600);
+  if (!finger.verifyPassword()) {
+    Serial.println(F("Fingerprint sensor not found. Check wiring."));
+    while (true) {}
+  }
+  Serial.println(F("Enrolment ready."));
+}
+
+void loop() {
+  long choice = readNumber(F("\n1 = Enrol, 2 = Delete, 3 = List"));
+  if (choice == 1) enrollUser();
+  else if (choice == 2) deleteUser();
+  else if (choice == 3) listUsers();
+}
